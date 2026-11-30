@@ -16,5 +16,25 @@ services:
       timeout: 3s
       retries: 30
 
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://certtrack:certtrack@db:5432/certtrack
+      # Fine for running it locally; set a real secret anywhere else.
+      JWT_SECRET: local-docker-secret-change-me-0123456789
+    ports:
+      - '${APP_PORT:-4300}:4300'
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:4300/health']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
 volumes:
   db-data:
+  uploads:
