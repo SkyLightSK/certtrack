@@ -1,0 +1,168 @@
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import type {
+  ActivityEvent,
+  CreateUserInput,
+  LoginInput,
+  Page,
+  Progress,
+  RequirementDetail,
+  RequirementFilters,
+  RequirementListItem,
+  ReviewInput,
+  ReviewQueueItem,
+  Role,
+  Session,
+  User,
+} from '@certtrack/shared';
+import { api, json } from './client';
+
+export const keys = {
+  me: ['me'] as const,
+  progress: ['progress'] as const,
+  requirements: (filters: RequirementFilters = {}) => ['requirements', filters] as const,
+  requirement: (id: string) => ['requirement', id] as const,
+  activity: ['activity'] as const,
+  reviewQueue: ['review-queue'] as const,
+  users: ['users'] as const,
+};
+
+// ---- session ----
+
+export function useMe() {
+  return useQuery({
+    queryKey: keys.me,
+    queryFn: async () => (await api<Session>('/auth/session')).user,
+    staleTime: Infinity,
+  });
+}
+
+export function useLogin() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: LoginInput) =>
+      api<User>('/auth/login', { method: 'POST', body: json(input) }),
+    onSuccess: (user) => queryClient.setQueryData(keys.me, user),
+  });
+}
+
+export function useLogout() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<void>('/auth/logout', { method: 'POST' }),
+    onSuccess: () => {
+      // Drop everything cached for the previous user.
+      queryClient.clear();
+      queryClient.setQueryData(keys.me, null);
+    },
+  });
+}
+
+// ---- requirements ----
+
+export function useProgress() {
+  return useQuery({ queryKey: keys.progress, queryFn: () => api<Progress>('/progress') });
+}
+
+export function useRequirements(filters: RequirementFilters) {
+  const params = new URLSearchParams(
+    Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1])),
+  );
+  return useQuery({
+    queryKey: keys.requirements(filters),
+    queryFn: () => api<RequirementListItem[]>(`/requirements?${params}`),
+    // Keep the old list on screen while a new filter loads, instead of flashing a spinner.
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useRequirement(id: string) {
+  return useQuery({
+    queryKey: keys.requirement(id),
+    queryFn: () => api<RequirementDetail>(`/requirements/${id}`),
+  });
+}
+
+function useRefreshAfterChange() {
+  const queryClient = useQueryClient();
+  return (detail: RequirementDetail) => {
+    queryClient.setQueryData(keys.requirement(detail.id), detail);
+    for (const key of [['requirements'], keys.progress, keys.activity, keys.reviewQueue]) {
+      void queryClient.invalidateQueries({ queryKey: key });
+    }
+  };
+}
+
+export function useSubmitEvidence(requirementId: string) {
+  const refresh = useRefreshAfterChange();
+  return useMutation({
+    mutationFn: ({ note, files }: { note: string; files: File[] }) => {
+      const form = new FormData();
+      form.append('note', note);
+      for (const file of files) form.append('files', file);
+      return api<RequirementDetail>(`/requirements/${requirementId}/submissions`, {
+        method: 'POST',
+        body: form,
+      });
+    },
+    onSuccess: refresh,
+  });
+}
+
+export function useReview() {
+  const refresh = useRefreshAfterChange();
+  return useMutation({
+    mutationFn: ({ submissionId, review }: { submissionId: string; review: ReviewInput }) =>
+      api<RequirementDetail>(`/submissions/${submissionId}/review`, {
+        method: 'POST',
+        body: json(review),
+      }),
+    onSuccess: refresh,
+  });
+}
+
+export function useReviewQueue() {
+  return useQuery({
+    queryKey: keys.reviewQueue,
+    queryFn: () => api<ReviewQueueItem[]>('/reviews/queue'),
+  });
+}
+
+export function useActivity() {
+  return useInfiniteQuery({
+    queryKey: keys.activity,
+    queryFn: ({ pageParam }) =>
+      api<Page<ActivityEvent>>(`/activity?limit=10${pageParam ? `&cursor=${pageParam}` : ''}`),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+}
+
+// ---- users ----
+
+export function useUsers() {
+  return useQuery({ queryKey: keys.users, queryFn: () => api<User[]>('/users') });
+}
+
+export function useCreateUser() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateUserInput) =>
+      api<User>('/users', { method: 'POST', body: json(input) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.users }),
+  });
+}
+
+export function useUpdateRole() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, role }: { userId: string; role: Role }) =>
+      api<User>(`/users/${userId}/role`, { method: 'PATCH', body: json({ role }) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.users }),
+  });
+}
