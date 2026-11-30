@@ -70,9 +70,16 @@ describe('POST /api/submissions/:id/review', () => {
     const res = await reviewer
       .post(`/api/submissions/${submissionId}/review`)
       .send({ decision: 'REQUEST_CHANGES', comment: '  ' });
+    const missing = await reviewer
+      .post(`/api/submissions/${submissionId}/review`)
+      .send({ decision: 'REQUEST_CHANGES' });
 
     expect(res.status).toBe(400);
     expect(res.body.details[0]).toMatchObject({ field: 'comment' });
+    expect(missing.body.details[0]).toEqual({
+      field: 'comment',
+      message: 'Explain what needs to change',
+    });
   });
 
   it('lets the member submit again after changes were requested', async () => {

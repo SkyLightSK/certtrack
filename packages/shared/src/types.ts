@@ -9,6 +9,11 @@ export interface User {
   role: Role;
 }
 
+/** GET /api/auth/session: user is null when nobody is logged in. */
+export interface Session {
+  user: User | null;
+}
+
 export interface EvidenceFile {
   id: string;
   name: string;

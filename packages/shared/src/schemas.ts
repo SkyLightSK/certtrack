@@ -36,7 +36,12 @@ export const ReviewSchema = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('APPROVE'), comment: comment.optional() }),
   z.object({
     decision: z.literal('REQUEST_CHANGES'),
-    comment: comment.min(1, 'Explain what needs to change'),
+    // The custom error also covers a missing comment, not just an empty one.
+    comment: z
+      .string({ error: 'Explain what needs to change' })
+      .trim()
+      .min(1, 'Explain what needs to change')
+      .max(2000, 'Keep the comment under 2000 characters'),
   }),
 ]);
 export type ReviewInput = z.infer<typeof ReviewSchema>;

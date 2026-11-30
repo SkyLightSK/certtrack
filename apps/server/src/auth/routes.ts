@@ -1,13 +1,13 @@
 import { Router, type CookieOptions } from 'express';
 import rateLimit from 'express-rate-limit';
-import { LoginSchema, type User } from '@certtrack/shared';
+import { LoginSchema, type Session, type User } from '@certtrack/shared';
 import type { AppDeps } from '../app.js';
 import { unauthorized } from '../http/errors.js';
-import { currentUser } from './middleware.js';
+import { sessionUser } from './middleware.js';
 import { hashPassword, verifyPassword } from './passwords.js';
 import { SESSION_COOKIE, SESSION_TTL_SECONDS } from './tokens.js';
 
-export function authRouter({ prisma, tokens, config, requireAuth }: AppDeps) {
+export function authRouter({ prisma, tokens, config }: AppDeps) {
   const router = Router();
 
   const cookieOptions: CookieOptions = {
@@ -48,8 +48,10 @@ export function authRouter({ prisma, tokens, config, requireAuth }: AppDeps) {
     res.status(204).end();
   });
 
-  router.get('/auth/me', requireAuth, (req, res) => {
-    res.json(currentUser(req));
+  // Answers 200 either way: "not logged in" is a normal state for the app, not an error.
+  router.get('/auth/session', async (req, res) => {
+    const session: Session = { user: await sessionUser(req, prisma, tokens) };
+    res.json(session);
   });
 
   return router;

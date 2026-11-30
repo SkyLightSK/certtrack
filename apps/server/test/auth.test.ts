@@ -56,19 +56,26 @@ describe('session', () => {
 
   it('ignores a tampered cookie', async () => {
     const res = await request(app)
-      .get('/api/auth/me')
+      .get('/api/requirements')
       .set('Cookie', 'certtrack_session=eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.');
     expect(res.status).toBe(401);
+  });
+
+  it('reports no user when nobody is logged in', async () => {
+    const res = await request(app).get('/api/auth/session');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ user: null });
   });
 
   it('returns the current user and ends on logout', async () => {
     const agent = await loginAs(fixture.users.reviewer.email);
 
-    const me = await agent.get('/api/auth/me');
-    expect(me.body).toMatchObject({ id: fixture.users.reviewer.id, role: 'REVIEWER' });
+    const session = await agent.get('/api/auth/session');
+    expect(session.body.user).toMatchObject({ id: fixture.users.reviewer.id, role: 'REVIEWER' });
 
     await agent.post('/api/auth/logout').expect(204);
-    await agent.get('/api/auth/me').expect(401);
+    expect((await agent.get('/api/auth/session')).body).toEqual({ user: null });
+    await agent.get('/api/requirements').expect(401);
   });
 
   it('picks up a role change without logging in again', async () => {
