@@ -19,7 +19,7 @@ export default defineConfig({
   webServer: {
     // Fresh demo data on every run.
     command:
-      'npm run db:deploy -w @certtrack/server && node apps/server/dist/seed.js && node apps/server/dist/index.js',
+      'npm run db:deploy -w @certtrack/server && node apps/server/dist/seed.mjs && node apps/server/dist/index.mjs',
     url: `http://localhost:${PORT}/health`,
     reuseExistingServer: false,
     timeout: 60_000,

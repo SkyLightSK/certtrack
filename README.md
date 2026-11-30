@@ -4,6 +4,8 @@ A tracker for working through a sustainability certification. The standard is sp
 
 The standard in the demo data ("Green Office Standard") is made up, but modelled on what office sustainability certifications typically ask for: energy baselines, recycling, water tracking, purchasing policies.
 
+**Live demo:** https://certtrack-zeta.vercel.app (the logins are [below](#running-it); the data resets every night)
+
 <p>
   <img src="docs/dashboard.png" alt="Dashboard with overall progress, progress per section and recent activity" width="800" />
 </p>
@@ -27,6 +29,7 @@ The standard in the demo data ("Green Office Standard") is made up, but modelled
 - **Shared:** zod schemas used by both the forms and the API
 - **Tests:** Vitest, Supertest against a real Postgres, Testing Library + MSW, Playwright
 - ESLint, Prettier, GitHub Actions, Docker
+- **Hosting:** Vercel, Neon Postgres, Vercel Blob for the uploaded files
 
 ## Running it
 
@@ -86,14 +89,25 @@ e2e/              Playwright tests
 
 **Sessions.** A JWT in an `httpOnly`, `SameSite=Strict` cookie. The user is loaded from the database on every request, so a role change or a removed account applies immediately instead of when the token expires. Login is rate limited, and a wrong email takes as long as a wrong password.
 
-**Uploads.** Files are stored under random names, so nothing the user sends ends up in a file path. Type, size (10 MB) and count (5) are checked in the browser before uploading and again on the server. If the request fails after the upload, the files are deleted. Downloads are always sent as attachments, so an uploaded file is never rendered on our origin.
+**Uploads.** Files don't go through the submit request. The API hands out one upload URL per file, the browser sends the file there, and the submission then refers to the uploaded files by key. Locally that URL is our own API and the file lands on disk; on Vercel it's a presigned URL for a private Blob store, which only accepts that one file type up to 10 MB. Vercel limits a request body to 4.5 MB, so this is what makes 10 MB files work there. Before accepting a submission the server checks what actually arrived in storage rather than trusting what the browser reported. Keys are random, so nothing the user sends ends up in a file path, and downloads are always sent as attachments, so an uploaded file is never rendered on our origin.
 
 **Four-eyes principle.** Nobody can review their own submission, not even an admin.
 
+## Deployment
+
+The live demo runs on Vercel as one project with two [services](https://vercel.com/docs/services) (`vercel.json`): the built client is served as static files, and the Express app runs as a function under `/api`. Both are on the same domain, so the `SameSite=Strict` cookie keeps working.
+
+- **Database:** Neon Postgres, added through the Vercel integration, which sets `DATABASE_URL`. Migrations run from a machine with `prisma migrate deploy` against the direct (unpooled) URL before a deploy that needs them.
+- **Files:** a private Vercel Blob store. `FILE_STORAGE=blob` switches the server to it; the store connection provides the credentials.
+- **Other settings:** `JWT_SECRET`, and `CRON_SECRET` for the nightly reset.
+- **Nightly reset:** the demo hands out an admin login, so Vercel Cron calls `/api/cron/reset-demo` every night and the seed data comes back.
+
 ## Trade-offs and what I'd do next
 
-- Files are stored on local disk. In a real deployment they'd go to S3 or similar, with a virus scan.
-- The file type check trusts the MIME type the browser reports; checking the file's actual bytes would be stricter.
+- An upload that never becomes part of a submission stays in storage. The demo's nightly reset clears them; a real deployment would need a cleanup job.
+- There's no virus scan on uploaded files.
+- The file type comes from the type the browser reports (on Blob, from the file extension); checking the file's actual bytes would be stricter.
+- The login rate limit is kept in memory. On Vercel that means per function instance, so it's weaker there than it looks; a shared store like Redis would fix that.
 - One organisation and one standard. Supporting several would mean an `Organisation` model that scopes everything else.
 - No email notifications yet. A reviewer has to open the queue to see new work.
 - Session cookies are `Secure` in production, so the app needs HTTPS outside localhost.

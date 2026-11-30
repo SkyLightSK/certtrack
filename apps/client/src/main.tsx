@@ -2,9 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router/dom';
+import { z } from 'zod';
 import { ApiError } from './api/client';
 import './index.css';
 import { createRouter } from './router';
+
+// zod probes whether `new Function` works to speed up parsing. Our CSP doesn't allow
+// eval, so the probe only produces a CSP error in the console.
+z.config({ jitless: true });
 
 const queryClient = new QueryClient({
   defaultOptions: {

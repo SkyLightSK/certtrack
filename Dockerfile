@@ -33,4 +33,4 @@ RUN mkdir -p /data/uploads && chown node:node /data/uploads
 WORKDIR /app/apps/server
 USER node
 EXPOSE 4300
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/seed.js --if-empty && node dist/index.js"]
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/seed.mjs --if-empty && node dist/index.mjs"]
