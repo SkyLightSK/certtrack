@@ -1,0 +1,114 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  MEMBER
+  REVIEWER
+  ADMIN
+}
+
+enum SubmissionStatus {
+  PENDING
+  APPROVED
+  CHANGES_REQUESTED
+}
+
+enum ActivityType {
+  SUBMITTED
+  APPROVED
+  CHANGES_REQUESTED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         Role     @default(MEMBER)
+  createdAt    DateTime @default(now())
+
+  submissions Submission[]    @relation("author")
+  reviews     Submission[]    @relation("reviewer")
+  activity    ActivityEvent[]
+}
+
+/// A part of the standard, e.g. "Energy"
+model Section {
+  id           String        @id @default(cuid())
+  code         String        @unique
+  title        String
+  position     Int
+  requirements Requirement[]
+}
+
+model Requirement {
+  id          String  @id @default(cuid())
+  sectionId   String
+  section     Section @relation(fields: [sectionId], references: [id])
+  code        String  @unique
+  title       String
+  description String
+  /// What kind of evidence the assessor expects
+  guidance    String
+  position    Int
+
+  submissions Submission[]
+  activity    ActivityEvent[]
+
+  @@index([sectionId, position])
+}
+
+model Submission {
+  id            String           @id @default(cuid())
+  requirementId String
+  requirement   Requirement      @relation(fields: [requirementId], references: [id])
+  authorId      String
+  author        User             @relation("author", fields: [authorId], references: [id])
+  note          String
+  status        SubmissionStatus @default(PENDING)
+  createdAt     DateTime         @default(now())
+
+  reviewerId    String?
+  reviewer      User?     @relation("reviewer", fields: [reviewerId], references: [id])
+  reviewComment String?
+  reviewedAt    DateTime?
+
+  files    EvidenceFile[]
+  activity ActivityEvent[]
+
+  @@index([requirementId, createdAt])
+  @@index([status, createdAt])
+}
+
+model EvidenceFile {
+  id           String     @id @default(cuid())
+  submissionId String
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  originalName String
+  /// Random name on disk, never derived from user input
+  storedName   String     @unique
+  mimeType     String
+  size         Int
+}
+
+model ActivityEvent {
+  id            String       @id @default(cuid())
+  type          ActivityType
+  actorId       String
+  actor         User         @relation(fields: [actorId], references: [id])
+  requirementId String
+  requirement   Requirement  @relation(fields: [requirementId], references: [id])
+  submissionId  String
+  submission    Submission   @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  createdAt     DateTime     @default(now())
+
+  @@index([createdAt, id])
+}
