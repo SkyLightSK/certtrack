@@ -21,6 +21,12 @@ export interface EvidenceFile {
   mimeType: string;
 }
 
+/** Where the browser sends one file: our API locally, Vercel Blob in production. */
+export interface UploadTarget {
+  key: string;
+  url: string;
+}
+
 export type SubmissionStatus = 'PENDING' | 'APPROVED' | 'CHANGES_REQUESTED';
 
 export interface Submission {

@@ -1,16 +1,49 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { unlink } from 'node:fs/promises';
+import { createReadStream, mkdirSync } from 'node:fs';
+import { readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import multer from 'multer';
-import { ALLOWED_MIME_TYPES, MAX_FILE_SIZE, MAX_FILES_PER_SUBMISSION } from '@certtrack/shared';
-import { badRequest } from '../http/errors.js';
+import type { Readable } from 'node:stream';
+import { FILE_EXTENSIONS, STORAGE_KEY_PATTERN } from '@certtrack/shared';
+import type { Config } from '../config.js';
+import { badRequest, conflict } from '../http/errors.js';
+import { BlobStorage } from './blob-storage.js';
+
+export interface StoredFile {
+  size: number;
+  contentType: string;
+}
 
 /**
- * Evidence files on local disk. Names on disk are random UUIDs, so nothing the
- * user sends ends up in a path. On a real deployment this would be S3 or similar.
+ * Where evidence files live. The browser uploads each file straight to the URL from
+ * `uploadUrl`, so large files never have to fit into an API request.
  */
-export class FileStorage {
+export interface FileStorage {
+  uploadUrl(key: string, contentType: string): Promise<string>;
+  /** What actually arrived, or null if nothing was uploaded under this key. */
+  stat(key: string): Promise<StoredFile | null>;
+  read(key: string): Promise<Readable | null>;
+  write(key: string, content: Buffer | string, contentType: string): Promise<void>;
+  /** Deletes every file, including uploads that never became part of a submission. */
+  clear(): Promise<void>;
+}
+
+export function newStorageKey(contentType: string): string {
+  const extension = FILE_EXTENSIONS[contentType];
+  if (!extension) throw badRequest("This file type isn't accepted");
+  return `${randomUUID()}.${extension}`;
+}
+
+export function contentTypeOf(key: string): string | undefined {
+  const extension = path.extname(key).slice(1);
+  return Object.keys(FILE_EXTENSIONS).find((type) => FILE_EXTENSIONS[type] === extension);
+}
+
+export function createStorage(config: Pick<Config, 'FILE_STORAGE' | 'UPLOAD_DIR'>): FileStorage {
+  return config.FILE_STORAGE === 'blob' ? new BlobStorage() : new DiskStorage(config.UPLOAD_DIR);
+}
+
+/** Local disk, for development, tests and docker compose. Uploads go through our own API. */
+export class DiskStorage implements FileStorage {
   readonly dir: string;
 
   constructor(dir: string) {
@@ -18,28 +51,51 @@ export class FileStorage {
     mkdirSync(this.dir, { recursive: true });
   }
 
-  /** Multer middleware for the `files` field of a multipart form. */
-  uploadMiddleware() {
-    return multer({
-      storage: multer.diskStorage({
-        destination: this.dir,
-        filename: (_req, _file, cb) => cb(null, randomUUID()),
-      }),
-      limits: { fileSize: MAX_FILE_SIZE, files: MAX_FILES_PER_SUBMISSION },
-      // The default is latin1, which mangles non-ASCII file names.
-      defParamCharset: 'utf8',
-      fileFilter: (_req, file, cb) => {
-        if (file.mimetype in ALLOWED_MIME_TYPES) cb(null, true);
-        else cb(badRequest(`${file.originalname}: this file type isn't accepted`));
-      },
-    }).array('files', MAX_FILES_PER_SUBMISSION);
+  async uploadUrl(key: string): Promise<string> {
+    return `/api/uploads/${key}`;
   }
 
-  pathOf(storedName: string): string {
-    return path.join(this.dir, storedName);
+  /** Stores the body of `PUT /api/uploads/:key`. */
+  async receive(key: string, contentType: string | undefined, body: Buffer): Promise<void> {
+    const file = this.pathOf(key);
+    if (!contentType || contentTypeOf(key) !== contentType) {
+      throw badRequest("The file type doesn't match the upload");
+    }
+    try {
+      // `wx` fails if the file exists, so an upload can't replace one that's already there.
+      await writeFile(file, body, { flag: 'wx' });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw conflict('This file was already uploaded');
+      }
+      throw err;
+    }
   }
 
-  async remove(storedNames: string[]): Promise<void> {
-    await Promise.all(storedNames.map((name) => unlink(this.pathOf(name)).catch(() => {})));
+  async stat(key: string): Promise<StoredFile | null> {
+    const contentType = contentTypeOf(key);
+    const file = await stat(this.pathOf(key)).catch(() => null);
+    return file && contentType ? { size: file.size, contentType } : null;
+  }
+
+  async read(key: string): Promise<Readable | null> {
+    const file = this.pathOf(key);
+    return (await stat(file).catch(() => null)) ? createReadStream(file) : null;
+  }
+
+  async write(key: string, content: Buffer | string): Promise<void> {
+    await writeFile(this.pathOf(key), content);
+  }
+
+  async clear(): Promise<void> {
+    const names = await readdir(this.dir);
+    await Promise.all(names.map((name) => rm(path.join(this.dir, name), { force: true })));
+  }
+
+  private pathOf(key: string): string {
+    // Keys come from the database or from the client. Either way, only the exact
+    // shape we generate ever becomes part of a path.
+    if (!STORAGE_KEY_PATTERN.test(key)) throw badRequest('Invalid file key');
+    return path.join(this.dir, key);
   }
 }

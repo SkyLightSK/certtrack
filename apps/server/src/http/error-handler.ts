@@ -1,5 +1,4 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
-import multer from 'multer';
 import type { ApiErrorBody } from '@certtrack/shared';
 import { ZodError } from 'zod';
 import { HttpError } from './errors.js';
@@ -8,13 +7,18 @@ export const notFoundHandler: RequestHandler = (_req, res) => {
   res.status(404).json({ error: 'Not found' } satisfies ApiErrorBody);
 };
 
-const uploadMessages: Partial<Record<multer.ErrorCode, string>> = {
-  LIMIT_FILE_SIZE: 'Each file must be 10 MB or smaller',
-  LIMIT_FILE_COUNT: 'Attach at most 5 files',
-  LIMIT_UNEXPECTED_FILE: 'Unexpected file field',
-};
+/** Errors from Express's body parsers carry a status and a type. */
+function isBodyParserError(err: unknown): err is { status: number; type: string } {
+  return typeof err === 'object' && err !== null && 'status' in err && 'type' in err;
+}
 
-export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
+  // A download that failed halfway: the status line is gone, so let Express close it.
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
   if (err instanceof ZodError) {
     const details = err.issues.map((issue) => ({
       field: issue.path.join('.'),
@@ -24,14 +28,15 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     return;
   }
 
-  if (err instanceof multer.MulterError) {
-    const message = uploadMessages[err.code] ?? 'Upload failed';
-    res.status(400).json({ error: message } satisfies ApiErrorBody);
+  if (err instanceof HttpError) {
+    res.status(err.status).json({ error: err.message } satisfies ApiErrorBody);
     return;
   }
 
-  if (err instanceof HttpError) {
-    res.status(err.status).json({ error: err.message } satisfies ApiErrorBody);
+  if (isBodyParserError(err) && err.status < 500) {
+    const error =
+      err.type === 'entity.too.large' ? 'Each file must be 10 MB or smaller' : 'Invalid request';
+    res.status(err.status).json({ error } satisfies ApiErrorBody);
     return;
   }
 

@@ -28,12 +28,31 @@ describe('checkFiles', () => {
   });
 });
 
+/** The API hands out one upload URL per file, and the uploads succeed. */
+function uploadsWork() {
+  const uploaded: Record<string, string> = {};
+  server.use(
+    http.post('*/api/uploads', async ({ request }) => {
+      const { files } = (await request.json()) as { files: { name: string }[] };
+      return HttpResponse.json(
+        files.map((_, i) => ({ key: `key-${i}.pdf`, url: `/api/uploads/key-${i}.pdf` })),
+      );
+    }),
+    http.put('*/api/uploads/:key', async ({ params, request }) => {
+      uploaded[params.key as string] = await request.text();
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  return uploaded;
+}
+
 describe('SubmitEvidenceForm', () => {
-  it('sends the note and the files as a multipart form', async () => {
-    let sent: FormData | undefined;
+  it('uploads the files first, then submits the note with their keys', async () => {
+    const uploaded = uploadsWork();
+    let submitted: unknown;
     server.use(
       http.post('*/api/requirements/r1/submissions', async ({ request }) => {
-        sent = await request.formData();
+        submitted = await request.json();
         return HttpResponse.json({ id: 'r1', submissions: [] }, { status: 201 });
       }),
     );
@@ -43,12 +62,33 @@ describe('SubmitEvidenceForm', () => {
     await userEvent.upload(screen.getByLabelText('Files'), pdf());
     await userEvent.click(screen.getByRole('button', { name: 'Submit for review' }));
 
-    await screen.findByRole('button', { name: 'Submit for review' });
-    await expect.poll(() => sent?.get('note')).toBe('Bills for 2026');
-    // jsdom's FormData loses the file name on its way through Node's fetch (a real
-    // browser keeps it), so the test checks the content instead.
-    const file = sent?.get('files') as File;
-    expect(await file.text()).toBe('x'.repeat(100));
+    await expect
+      .poll(() => submitted)
+      .toEqual({
+        note: 'Bills for 2026',
+        files: [{ key: 'key-0.pdf', name: 'report.pdf' }],
+      });
+    expect(uploaded).toEqual({ 'key-0.pdf': 'x'.repeat(100) });
+  });
+
+  it("doesn't submit when an upload fails", async () => {
+    uploadsWork();
+    let submitted = false;
+    server.use(
+      http.put('*/api/uploads/:key', () => new HttpResponse(null, { status: 500 })),
+      http.post('*/api/requirements/r1/submissions', () => {
+        submitted = true;
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+    renderWithProviders(<SubmitEvidenceForm requirementId="r1" />);
+
+    await userEvent.type(screen.getByLabelText('What does this evidence show?'), 'Bills');
+    await userEvent.upload(screen.getByLabelText('Files'), pdf());
+    await userEvent.click(screen.getByRole('button', { name: 'Submit for review' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("report.pdf couldn't be uploaded");
+    expect(submitted).toBe(false);
   });
 
   it("doesn't upload without a note or a file", async () => {
@@ -60,6 +100,7 @@ describe('SubmitEvidenceForm', () => {
   });
 
   it('shows the API error, e.g. when someone else submitted first', async () => {
+    uploadsWork();
     server.use(
       http.post('*/api/requirements/r1/submissions', () =>
         HttpResponse.json(

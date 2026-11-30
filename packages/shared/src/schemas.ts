@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  ALLOWED_MIME_TYPES,
+  MAX_FILE_SIZE,
+  MAX_FILES_PER_SUBMISSION,
+  STORAGE_KEY_PATTERN,
+} from './uploads';
 
 export const RoleSchema = z.enum(['MEMBER', 'REVIEWER', 'ADMIN']);
 export type Role = z.infer<typeof RoleSchema>;
@@ -29,6 +35,37 @@ export const SubmissionNoteSchema = z.object({
     .max(2000, 'Keep the note under 2000 characters'),
 });
 export type SubmissionNoteInput = z.infer<typeof SubmissionNoteSchema>;
+
+const fileName = z.string().trim().min(1).max(255);
+
+/** Step 1 of an upload: the files the browser is about to send. */
+export const UploadRequestSchema = z.object({
+  files: z
+    .array(
+      z.object({
+        name: fileName,
+        type: z.string().refine((type) => type in ALLOWED_MIME_TYPES, {
+          error: "This file type isn't accepted",
+        }),
+        size: z.number().int().positive().max(MAX_FILE_SIZE, 'Each file must be 10 MB or smaller'),
+      }),
+    )
+    .min(1, 'Attach at least one file')
+    .max(MAX_FILES_PER_SUBMISSION, `Attach at most ${MAX_FILES_PER_SUBMISSION} files`),
+});
+export type UploadRequest = z.infer<typeof UploadRequestSchema>;
+
+/** Step 3: the note plus the files that were uploaded in step 2. */
+export const SubmissionSchema = SubmissionNoteSchema.extend({
+  files: z
+    .array(z.object({ key: z.string().regex(STORAGE_KEY_PATTERN), name: fileName }))
+    .min(1, 'Attach at least one file')
+    .max(MAX_FILES_PER_SUBMISSION, `Attach at most ${MAX_FILES_PER_SUBMISSION} files`)
+    .refine((files) => new Set(files.map((f) => f.key)).size === files.length, {
+      error: 'The same file is attached twice',
+    }),
+});
+export type SubmissionInput = z.infer<typeof SubmissionSchema>;
 
 const comment = z.string().trim().max(2000, 'Keep the comment under 2000 characters');
 

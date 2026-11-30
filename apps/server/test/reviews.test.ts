@@ -1,6 +1,6 @@
 import type { ActivityEvent, RequirementDetail, ReviewQueueItem } from '@certtrack/shared';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { loginAs, pdf, prisma, resetDatabase, type Fixture } from './helpers.js';
+import { loginAs, pdf, prisma, resetDatabase, upload, type Fixture } from './helpers.js';
 
 let fixture: Fixture;
 
@@ -14,11 +14,10 @@ afterAll(async () => {
 
 async function submit(email: string, requirementId: string): Promise<string> {
   const agent = await loginAs(email);
-  const file = pdf();
+  const files = await upload(agent, [pdf()]);
   const res = await agent
     .post(`/api/requirements/${requirementId}/submissions`)
-    .field('note', 'Evidence')
-    .attach('files', file.buffer, file.options);
+    .send({ note: 'Evidence', files });
   const detail = res.body as RequirementDetail;
   return detail.submissions[0]!.id;
 }

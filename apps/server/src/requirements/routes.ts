@@ -1,5 +1,10 @@
 import { Router } from 'express';
-import { RequirementFiltersSchema, SubmissionNoteSchema } from '@certtrack/shared';
+import {
+  ALLOWED_MIME_TYPES,
+  MAX_FILE_SIZE,
+  RequirementFiltersSchema,
+  SubmissionSchema,
+} from '@certtrack/shared';
 import type { AppDeps } from '../app.js';
 import { currentUser, requireRole } from '../auth/middleware.js';
 import type { PrismaClient } from '../db.js';
@@ -57,66 +62,64 @@ export function requirementsRouter({ prisma, storage }: AppDeps) {
     res.json(await loadRequirementDetail(prisma, req.params.id));
   });
 
-  router.post(
-    '/requirements/:id/submissions',
-    requireRole('MEMBER', 'ADMIN'),
-    storage.uploadMiddleware(),
-    async (req, res) => {
-      const files = (req.files as Express.Multer.File[] | undefined) ?? [];
-      const requirementId = req.params.id as string;
-      const user = currentUser(req);
+  router.post('/requirements/:id/submissions', requireRole('MEMBER', 'ADMIN'), async (req, res) => {
+    const { note, files } = SubmissionSchema.parse(req.body);
+    const requirementId = req.params.id as string;
+    const user = currentUser(req);
 
-      try {
-        const { note } = SubmissionNoteSchema.parse(req.body);
-        if (files.length === 0) throw badRequest('Attach at least one file');
+    // The files went straight to storage, so check what actually arrived there
+    // instead of trusting the type and size the browser reported.
+    const evidence = await Promise.all(
+      files.map(async ({ key, name }) => {
+        const stored = await storage.stat(key);
+        if (!stored) throw badRequest(`${name} hasn't been uploaded`);
+        if (!(stored.contentType in ALLOWED_MIME_TYPES) || stored.size > MAX_FILE_SIZE) {
+          throw badRequest(`${name} can't be accepted`);
+        }
+        return {
+          originalName: name,
+          storedName: key,
+          mimeType: stored.contentType,
+          size: stored.size,
+        };
+      }),
+    );
 
-        await prisma.$transaction(async (tx) => {
-          // Lock the requirement so two people submitting at once can't both
-          // get past the status check.
-          const locked = await tx.$queryRaw<{ id: string }[]>`
-            SELECT id FROM "Requirement" WHERE id = ${requirementId} FOR UPDATE`;
-          if (locked.length === 0) throw notFound('Requirement not found');
+    await prisma.$transaction(async (tx) => {
+      // Lock the requirement so two people submitting at once can't both
+      // get past the status check.
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "Requirement" WHERE id = ${requirementId} FOR UPDATE`;
+      if (locked.length === 0) throw notFound('Requirement not found');
 
-          const latest = await tx.submission.findFirst({
-            where: { requirementId },
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          });
-          if (!canSubmitEvidence(requirementStatus(latest ?? undefined))) {
-            throw conflict('This requirement is already in review or approved');
-          }
-
-          const submission = await tx.submission.create({
-            data: {
-              requirementId,
-              authorId: user.id,
-              note,
-              files: {
-                create: files.map((f) => ({
-                  originalName: f.originalname,
-                  storedName: f.filename,
-                  mimeType: f.mimetype,
-                  size: f.size,
-                })),
-              },
-            },
-          });
-          await tx.activityEvent.create({
-            data: {
-              type: 'SUBMITTED',
-              actorId: user.id,
-              requirementId,
-              submissionId: submission.id,
-            },
-          });
-        });
-      } catch (err) {
-        await storage.remove(files.map((f) => f.filename));
-        throw err;
+      const latest = await tx.submission.findFirst({
+        where: { requirementId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      });
+      if (!canSubmitEvidence(requirementStatus(latest ?? undefined))) {
+        throw conflict('This requirement is already in review or approved');
       }
 
-      res.status(201).json(await loadRequirementDetail(prisma, requirementId));
-    },
-  );
+      const reused = await tx.evidenceFile.count({
+        where: { storedName: { in: evidence.map((file) => file.storedName) } },
+      });
+      if (reused > 0) throw conflict('These files are already part of another submission');
+
+      const submission = await tx.submission.create({
+        data: { requirementId, authorId: user.id, note, files: { create: evidence } },
+      });
+      await tx.activityEvent.create({
+        data: {
+          type: 'SUBMITTED',
+          actorId: user.id,
+          requirementId,
+          submissionId: submission.id,
+        },
+      });
+    });
+
+    res.status(201).json(await loadRequirementDetail(prisma, requirementId));
+  });
 
   router.get('/progress', async (_req, res) => {
     const [sections, requirements] = await Promise.all([

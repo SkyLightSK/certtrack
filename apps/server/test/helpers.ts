@@ -1,12 +1,13 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { UploadTarget } from '@certtrack/shared';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { hashPassword } from '../src/auth/passwords.js';
 import { loadConfig } from '../src/config.js';
 import { createPrismaClient } from '../src/db.js';
-import { FileStorage } from '../src/files/storage.js';
+import { DiskStorage } from '../src/files/storage.js';
 import type { Role } from '../src/generated/prisma/client.js';
 
 export const PASSWORD = 'correct-horse-battery';
@@ -19,7 +20,7 @@ export const config = loadConfig({
 });
 
 export const prisma = createPrismaClient(config.DATABASE_URL);
-export const storage = new FileStorage(config.UPLOAD_DIR);
+export const storage = new DiskStorage(config.UPLOAD_DIR);
 export const app = createApp({ prisma, config, storage });
 
 // Hashing is deliberately slow, so the fixture users share one hash.
@@ -78,7 +79,35 @@ export async function loginAs(email: string) {
   return agent;
 }
 
-export const pdf = (name = 'report.pdf') => ({
-  buffer: Buffer.from('%PDF-1.4 test file'),
-  options: { filename: name, contentType: 'application/pdf' },
+export interface TestFile {
+  name: string;
+  type: string;
+  content: Buffer;
+}
+
+export const pdf = (name = 'report.pdf'): TestFile => ({
+  name,
+  type: 'application/pdf',
+  content: Buffer.from('%PDF-1.4 test file'),
 });
+
+type Agent = Awaited<ReturnType<typeof loginAs>>;
+
+/** Steps 1 and 2 of a submission, the way the browser does them. Returns the keys. */
+export async function upload(agent: Agent, files: TestFile[]) {
+  const res = await agent
+    .post('/api/uploads')
+    .send({ files: files.map((f) => ({ name: f.name, type: f.type, size: f.content.length })) });
+  if (res.status !== 200)
+    throw new Error(`upload failed: ${res.status} ${JSON.stringify(res.body)}`);
+
+  const targets = res.body as UploadTarget[];
+  for (const [i, target] of targets.entries()) {
+    await agent
+      .put(target.url)
+      .set('Content-Type', files[i]!.type)
+      .send(files[i]!.content)
+      .expect(204);
+  }
+  return targets.map((target, i) => ({ key: target.key, name: files[i]!.name }));
+}

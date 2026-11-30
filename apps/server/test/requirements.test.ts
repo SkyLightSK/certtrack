@@ -1,7 +1,17 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import type { RequirementDetail, RequirementListItem } from '@certtrack/shared';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { config, loginAs, pdf, prisma, resetDatabase, storage, type Fixture } from './helpers.js';
+import {
+  config,
+  loginAs,
+  pdf,
+  prisma,
+  resetDatabase,
+  upload,
+  type Fixture,
+  type TestFile,
+} from './helpers.js';
 
 let fixture: Fixture;
 
@@ -13,16 +23,15 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-const filesOnDisk = () => readdirSync(config.UPLOAD_DIR).length;
-
-async function submitAs(email: string, requirementId: string, fileName = 'report.pdf') {
+async function submitAs(email: string, requirementId: string, file: TestFile = pdf()) {
   const agent = await loginAs(email);
-  const file = pdf(fileName);
+  const files = await upload(agent, [file]);
   return agent
     .post(`/api/requirements/${requirementId}/submissions`)
-    .field('note', 'Meter readings for the last year')
-    .attach('files', file.buffer, file.options);
+    .send({ note: 'Meter readings for the last year', files });
 }
+
+const NEVER_UPLOADED = '00000000-0000-4000-8000-000000000000.pdf';
 
 describe('GET /api/requirements', () => {
   it('lists requirements in order with their status', async () => {
@@ -66,6 +75,93 @@ describe('GET /api/requirements/:id', () => {
   });
 });
 
+describe('POST /api/uploads', () => {
+  const ask = async (files: { name: string; type: string; size: number }[]) => {
+    const agent = await loginAs(fixture.users.member.email);
+    return agent.post('/api/uploads').send({ files });
+  };
+
+  it('returns an upload URL and a random key per file', async () => {
+    const res = await ask([{ name: 'report.pdf', type: 'application/pdf', size: 100 }]);
+
+    expect(res.status).toBe(200);
+    const [target] = res.body as { key: string; url: string }[];
+    expect(target?.key).toMatch(/^[0-9a-f-]{36}\.pdf$/);
+    expect(target?.url).toBe(`/api/uploads/${target?.key}`);
+  });
+
+  it('rejects types that are not on the list, big files and too many files', async () => {
+    expect((await ask([{ name: 'page.html', type: 'text/html', size: 10 }])).status).toBe(400);
+    const huge = { name: 'huge.pdf', type: 'application/pdf', size: 11 * 1024 * 1024 };
+    expect((await ask([huge])).status).toBe(400);
+    const six = Array.from({ length: 6 }, (_, i) => ({
+      name: `${i}.pdf`,
+      type: 'application/pdf',
+      size: 10,
+    }));
+    expect((await ask(six)).status).toBe(400);
+  });
+
+  it('is not open to reviewers', async () => {
+    const agent = await loginAs(fixture.users.reviewer.email);
+    const res = await agent
+      .post('/api/uploads')
+      .send({ files: [{ name: 'a.pdf', type: 'application/pdf', size: 1 }] });
+    expect(res.status).toBe(403);
+  });
+});
+
+describe('PUT /api/uploads/:key', () => {
+  async function uploadUrl() {
+    const agent = await loginAs(fixture.users.member.email);
+    const res = await agent
+      .post('/api/uploads')
+      .send({ files: [{ name: 'report.pdf', type: 'application/pdf', size: 18 }] });
+    return { agent, url: (res.body as { url: string }[])[0]!.url };
+  }
+
+  it('stores the file under its key', async () => {
+    const { agent, url } = await uploadUrl();
+
+    await agent.put(url).set('Content-Type', 'application/pdf').send(pdf().content).expect(204);
+
+    expect(existsSync(path.join(config.UPLOAD_DIR, path.basename(url)))).toBe(true);
+  });
+
+  it("refuses content that doesn't match the key's type", async () => {
+    const { agent, url } = await uploadUrl();
+    const res = await agent.put(url).set('Content-Type', 'text/html').send('<script></script>');
+    expect(res.status).toBe(400);
+  });
+
+  it("doesn't overwrite an upload", async () => {
+    const { agent, url } = await uploadUrl();
+    await agent.put(url).set('Content-Type', 'application/pdf').send(pdf().content).expect(204);
+
+    const res = await agent.put(url).set('Content-Type', 'application/pdf').send('replaced');
+    expect(res.status).toBe(409);
+  });
+
+  it('refuses files over 10 MB', async () => {
+    const { agent, url } = await uploadUrl();
+    const res = await agent
+      .put(url)
+      .set('Content-Type', 'application/pdf')
+      .send(Buffer.alloc(10 * 1024 * 1024 + 1));
+    expect(res.status).toBe(413);
+    expect(res.body.error).toBe('Each file must be 10 MB or smaller');
+  });
+
+  it('only accepts keys in the shape the server hands out', async () => {
+    const agent = await loginAs(fixture.users.member.email);
+    const res = await agent
+      .put('/api/uploads/..%2F..%2Fpackage.json')
+      .set('Content-Type', 'application/json')
+      .send('{}');
+    expect(res.status).toBe(400);
+  });
+});
+
 describe('POST /api/requirements/:id/submissions', () => {
   it('stores the evidence and puts the requirement in review', async () => {
     const res = await submitAs(fixture.users.member.email, fixture.requirements.energy);
@@ -78,19 +174,18 @@ describe('POST /api/requirements/:id/submissions', () => {
       status: 'PENDING',
       note: 'Meter readings for the last year',
       author: { id: fixture.users.member.id },
-      files: [{ name: 'report.pdf', mimeType: 'application/pdf' }],
+      files: [{ name: 'report.pdf', mimeType: 'application/pdf', size: 18 }],
     });
 
     const stored = await prisma.evidenceFile.findFirstOrThrow();
     expect(stored.storedName).not.toContain('report');
-    expect(existsSync(storage.pathOf(stored.storedName))).toBe(true);
   });
 
   it('keeps non-ASCII file names', async () => {
     const res = await submitAs(
       fixture.users.member.email,
       fixture.requirements.energy,
-      'звіт 2026.pdf',
+      pdf('звіт 2026.pdf'),
     );
     expect((res.body as RequirementDetail).submissions[0]?.files[0]?.name).toBe('звіт 2026.pdf');
   });
@@ -99,34 +194,39 @@ describe('POST /api/requirements/:id/submissions', () => {
     const agent = await loginAs(fixture.users.member.email);
     const res = await agent
       .post(`/api/requirements/${fixture.requirements.energy}/submissions`)
-      .field('note', 'No file here');
+      .send({ note: 'No file here', files: [] });
 
     expect(res.status).toBe(400);
-    expect(res.body.error).toBe('Attach at least one file');
+    expect(res.body.details[0].message).toBe('Attach at least one file');
   });
 
-  it('rejects file types that are not on the list', async () => {
+  it('refuses a file that was never uploaded', async () => {
     const agent = await loginAs(fixture.users.member.email);
     const res = await agent
       .post(`/api/requirements/${fixture.requirements.energy}/submissions`)
-      .field('note', 'An HTML page')
-      .attach('files', Buffer.from('<script>alert(1)</script>'), {
-        filename: 'page.html',
-        contentType: 'text/html',
-      });
+      .send({ note: 'Skipped the upload', files: [{ key: NEVER_UPLOADED, name: 'report.pdf' }] });
 
     expect(res.status).toBe(400);
+    expect(res.body.error).toBe("report.pdf hasn't been uploaded");
     expect(await prisma.submission.count()).toBe(0);
   });
 
-  it('refuses new evidence while the requirement is in review, and cleans up the upload', async () => {
+  it("doesn't let one upload belong to two submissions", async () => {
+    const agent = await loginAs(fixture.users.member.email);
+    const files = await upload(agent, [pdf()]);
+    const send = (requirementId: string) =>
+      agent.post(`/api/requirements/${requirementId}/submissions`).send({ note: 'Bills', files });
+
+    expect((await send(fixture.requirements.energy)).status).toBe(201);
+    expect((await send(fixture.requirements.waste)).status).toBe(409);
+  });
+
+  it('refuses new evidence while the requirement is in review', async () => {
     await submitAs(fixture.users.member.email, fixture.requirements.energy);
-    const before = filesOnDisk();
 
     const res = await submitAs(fixture.users.otherMember.email, fixture.requirements.energy);
 
     expect(res.status).toBe(409);
-    expect(filesOnDisk()).toBe(before);
     expect(await prisma.submission.count()).toBe(1);
   });
 
@@ -141,7 +241,10 @@ describe('POST /api/requirements/:id/submissions', () => {
   });
 
   it('is not open to reviewers', async () => {
-    const res = await submitAs(fixture.users.reviewer.email, fixture.requirements.energy);
+    const agent = await loginAs(fixture.users.reviewer.email);
+    const res = await agent
+      .post(`/api/requirements/${fixture.requirements.energy}/submissions`)
+      .send({ note: 'Evidence', files: [{ key: NEVER_UPLOADED, name: 'a.pdf' }] });
     expect(res.status).toBe(403);
   });
 });
@@ -156,6 +259,7 @@ describe('GET /api/files/:id', () => {
 
     expect(res.status).toBe(200);
     expect(res.headers['content-disposition']).toMatch(/^attachment; filename="?report\.pdf"?$/);
+    expect(res.headers['content-type']).toBe('application/pdf');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(Buffer.from(res.body as Buffer).toString()).toBe('%PDF-1.4 test file');
   });

@@ -18,9 +18,10 @@ import type {
   ReviewQueueItem,
   Role,
   Session,
+  UploadTarget,
   User,
 } from '@certtrack/shared';
-import { api, json } from './client';
+import { api, json, uploadFile } from './client';
 
 export const keys = {
   me: ['me'] as const,
@@ -101,13 +102,16 @@ function useRefreshAfterChange() {
 export function useSubmitEvidence(requirementId: string) {
   const refresh = useRefreshAfterChange();
   return useMutation({
-    mutationFn: ({ note, files }: { note: string; files: File[] }) => {
-      const form = new FormData();
-      form.append('note', note);
-      for (const file of files) form.append('files', file);
+    mutationFn: async ({ note, files }: { note: string; files: File[] }) => {
+      const targets = await api<UploadTarget[]>('/uploads', {
+        method: 'POST',
+        body: json({ files: files.map(({ name, type, size }) => ({ name, type, size })) }),
+      });
+      await Promise.all(targets.map((target, i) => uploadFile(target.url, files[i]!)));
+
       return api<RequirementDetail>(`/requirements/${requirementId}/submissions`, {
         method: 'POST',
-        body: form,
+        body: json({ note, files: targets.map((t, i) => ({ key: t.key, name: files[i]!.name })) }),
       });
     },
     onSuccess: refresh,
