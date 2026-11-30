@@ -8,6 +8,7 @@ import { authRouter } from './auth/routes.js';
 import { TokenService } from './auth/tokens.js';
 import type { Config } from './config.js';
 import type { PrismaClient } from './db.js';
+import { demoRouter } from './demo/routes.js';
 import { filesRouter } from './files/routes.js';
 import type { FileStorage } from './files/storage.js';
 import { errorHandler, notFoundHandler } from './http/error-handler.js';
@@ -39,7 +40,7 @@ export function createApp({
 
   const app = express();
   app.disable('x-powered-by');
-  // Behind one proxy (Render, nginx): needed for secure cookies and per-IP rate limits.
+  // Behind one proxy (Vercel, nginx): needed for secure cookies and per-IP rate limits.
   app.set('trust proxy', 1);
   app.use(helmet());
   app.use(express.json({ limit: '100kb' }));
@@ -50,7 +51,7 @@ export function createApp({
     res.json({ status: 'ok' });
   });
 
-  app.use('/api', authRouter(deps));
+  app.use('/api', authRouter(deps), demoRouter(deps));
   app.use(
     '/api',
     deps.requireAuth,

@@ -8,6 +8,8 @@ const envSchema = z.object({
   /** `blob` on Vercel, where there's no disk that outlives a request. */
   FILE_STORAGE: z.enum(['disk', 'blob']).default('disk'),
   UPLOAD_DIR: z.string().default('./uploads'),
+  /** Set on the public demo: Vercel Cron sends it when it calls the nightly reset. */
+  CRON_SECRET: z.string().min(16).optional(),
   /** Built client to serve in production, so the app and the API share one origin. */
   CLIENT_DIST: z.string().optional(),
 });
