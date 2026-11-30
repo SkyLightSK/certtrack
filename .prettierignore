@@ -1,0 +1,7 @@
+package-lock.json
+dist
+coverage
+**/generated/**
+**/migrations/**
+playwright-report
+test-results

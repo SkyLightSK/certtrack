@@ -1,0 +1,60 @@
+import { z } from 'zod';
+
+export const RoleSchema = z.enum(['MEMBER', 'REVIEWER', 'ADMIN']);
+export type Role = z.infer<typeof RoleSchema>;
+
+/**
+ * A requirement's status comes from its latest submission:
+ * none -> NOT_STARTED, pending -> IN_REVIEW, then whatever the reviewer decided.
+ */
+export const RequirementStatusSchema = z.enum([
+  'NOT_STARTED',
+  'IN_REVIEW',
+  'CHANGES_REQUESTED',
+  'APPROVED',
+]);
+export type RequirementStatus = z.infer<typeof RequirementStatusSchema>;
+
+export const LoginSchema = z.object({
+  email: z.email('Enter a valid email'),
+  password: z.string().min(1, 'Enter your password'),
+});
+export type LoginInput = z.infer<typeof LoginSchema>;
+
+export const SubmissionNoteSchema = z.object({
+  note: z
+    .string()
+    .trim()
+    .min(1, 'Describe what the evidence shows')
+    .max(2000, 'Keep the note under 2000 characters'),
+});
+export type SubmissionNoteInput = z.infer<typeof SubmissionNoteSchema>;
+
+const comment = z.string().trim().max(2000, 'Keep the comment under 2000 characters');
+
+export const ReviewSchema = z.discriminatedUnion('decision', [
+  z.object({ decision: z.literal('APPROVE'), comment: comment.optional() }),
+  z.object({
+    decision: z.literal('REQUEST_CHANGES'),
+    comment: comment.min(1, 'Explain what needs to change'),
+  }),
+]);
+export type ReviewInput = z.infer<typeof ReviewSchema>;
+
+export const RequirementFiltersSchema = z.object({
+  status: RequirementStatusSchema.optional(),
+  section: z.string().min(1).optional(),
+  q: z.string().trim().max(100).optional(),
+});
+export type RequirementFilters = z.infer<typeof RequirementFiltersSchema>;
+
+export const CreateUserSchema = z.object({
+  name: z.string().trim().min(1, 'Enter a name').max(100),
+  email: z.email('Enter a valid email'),
+  role: RoleSchema,
+  password: z.string().min(8, 'At least 8 characters').max(200),
+});
+export type CreateUserInput = z.infer<typeof CreateUserSchema>;
+
+export const UpdateRoleSchema = z.object({ role: RoleSchema });
+export type UpdateRoleInput = z.infer<typeof UpdateRoleSchema>;
