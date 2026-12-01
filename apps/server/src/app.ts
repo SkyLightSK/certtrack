@@ -42,7 +42,9 @@ export function createApp({
   app.disable('x-powered-by');
   // Behind one proxy (Vercel, nginx): needed for secure cookies and per-IP rate limits.
   app.set('trust proxy', 1);
-  app.use(helmet());
+  // No upgrade-insecure-requests: the Docker setup runs on plain http, and Safari would
+  // upgrade every request to https://localhost and load nothing.
+  app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests: null } } }));
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 

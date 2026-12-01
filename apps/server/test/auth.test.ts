@@ -39,6 +39,19 @@ describe('POST /api/auth/login', () => {
     expect(cookie).toMatch(/SameSite=Strict/i);
   });
 
+  it('marks the cookie Secure only when the request came over https', async () => {
+    const credentials = { email: 'member@example.com', password: PASSWORD };
+    const plain = await request(app).post('/api/auth/login').send(credentials).expect(200);
+    const proxied = await request(app)
+      .post('/api/auth/login')
+      .set('X-Forwarded-Proto', 'https')
+      .send(credentials)
+      .expect(200);
+
+    expect(String(plain.headers['set-cookie'])).not.toMatch(/;\s*Secure/i);
+    expect(String(proxied.headers['set-cookie'])).toMatch(/;\s*Secure/i);
+  });
+
   it('gives the same answer for a wrong password and an unknown email', async () => {
     const wrongPassword = await request(app)
       .post('/api/auth/login')
