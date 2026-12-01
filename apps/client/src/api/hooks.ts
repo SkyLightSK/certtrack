@@ -68,9 +68,12 @@ export function useLogout() {
     mutationFn: () => api<void>('/auth/logout', { method: 'POST' }),
     onSuccess: () => {
       sessionStorage.setItem(LOGGED_OUT, 'yes');
-      // Drop everything cached for the previous user.
-      queryClient.clear();
+      // Null the user in place instead of clearing the cache: RequireAuth only notices
+      // while its query still exists, and it has to take the app's pages off screen
+      // before they render, or refetch, without a user.
       queryClient.setQueryData(keys.me, null);
+      // Then drop everything else cached for the previous user.
+      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== keys.me[0] });
     },
   });
 }

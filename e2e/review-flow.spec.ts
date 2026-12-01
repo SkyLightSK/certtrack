@@ -59,3 +59,15 @@ test('a logged-out visitor goes back to the page they asked for after logging in
 
   await expect(page.getByRole('heading', { name: 'Review queue' })).toBeVisible();
 });
+
+test('logging out goes to the login page without errors', async ({ browser }) => {
+  const page = await logIn(browser, 'member@certtrack.dev');
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
+
+  await page.getByRole('button', { name: 'Log out' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
