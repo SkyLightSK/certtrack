@@ -1,6 +1,17 @@
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { app, loginAs, PASSWORD, prisma, resetDatabase, type Fixture } from './helpers.js';
+import { createApp } from '../src/app.js';
+import { DEMO_MEMBER_EMAIL } from '../src/demo/seed.js';
+import {
+  app,
+  config,
+  loginAs,
+  PASSWORD,
+  prisma,
+  resetDatabase,
+  storage,
+  type Fixture,
+} from './helpers.js';
 
 let fixture: Fixture;
 
@@ -64,7 +75,7 @@ describe('session', () => {
   it('reports no user when nobody is logged in', async () => {
     const res = await request(app).get('/api/auth/session');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ user: null });
+    expect(res.body).toEqual({ user: null, demo: false });
   });
 
   it('returns the current user and ends on logout', async () => {
@@ -74,7 +85,7 @@ describe('session', () => {
     expect(session.body.user).toMatchObject({ id: fixture.users.reviewer.id, role: 'REVIEWER' });
 
     await agent.post('/api/auth/logout').expect(204);
-    expect((await agent.get('/api/auth/session')).body).toEqual({ user: null });
+    expect((await agent.get('/api/auth/session')).body).toEqual({ user: null, demo: false });
     await agent.get('/api/requirements').expect(401);
   });
 
@@ -88,5 +99,34 @@ describe('session', () => {
     });
 
     await agent.get('/api/reviews/queue').expect(200);
+  });
+});
+
+describe('public demo', () => {
+  const demoApp = createApp({ prisma, storage, config: { ...config, DEMO_MODE: true } });
+
+  it('logs a visitor in as the demo member without a password', async () => {
+    const olena = await prisma.user.create({
+      data: { name: 'Olena', email: DEMO_MEMBER_EMAIL, role: 'MEMBER', passwordHash: 'unused' },
+    });
+    const agent = request.agent(demoApp);
+
+    expect((await agent.get('/api/auth/session')).body).toEqual({ user: null, demo: true });
+
+    const res = await agent.post('/api/auth/demo').expect(200);
+    expect(res.body).toEqual({
+      id: olena.id,
+      name: 'Olena',
+      email: DEMO_MEMBER_EMAIL,
+      role: 'MEMBER',
+    });
+    expect(String(res.headers['set-cookie'])).toMatch(/HttpOnly/i);
+    await agent.get('/api/requirements').expect(200);
+  });
+
+  it("isn't there outside the demo", async () => {
+    const res = await request(app).post('/api/auth/demo');
+    expect(res.status).toBe(401);
+    expect(res.headers['set-cookie']).toBeUndefined();
   });
 });

@@ -4,7 +4,7 @@ A tracker for working through a sustainability certification. The standard is sp
 
 The standard in the demo data ("Green Office Standard") is made up, but modelled on what office sustainability certifications typically ask for: energy baselines, recycling, water tracking, purchasing policies.
 
-**Live demo:** https://certtrack-zeta.vercel.app (the logins are [below](#running-it); the data resets every night)
+**Live demo:** https://certtrack-zeta.vercel.app opens as Olena, a team member. To see the reviewer or admin side, log out and pick one of the [demo accounts](#running-it). The data resets every night.
 
 <p>
   <img src="docs/dashboard.png" alt="Dashboard with overall progress, progress per section and recent activity" width="800" />
@@ -39,7 +39,7 @@ With Docker:
 docker compose up --build
 ```
 
-Then open http://localhost:4300. The database is seeded with demo data on first start.
+Then open http://localhost:4300. The database is seeded with demo data on first start, and you're logged in as the member right away. Log out to use one of the other accounts:
 
 | Email                    | Role     |
 | ------------------------ | -------- |
@@ -100,6 +100,7 @@ The live demo runs on Vercel as one project with two [services](https://vercel.c
 - **Database:** Neon Postgres, added through the Vercel integration, which sets `DATABASE_URL`. Migrations run from a machine with `prisma migrate deploy` against the direct (unpooled) URL before a deploy that needs them.
 - **Files:** a private Vercel Blob store. `FILE_STORAGE=blob` switches the server to it; the store connection provides the credentials.
 - **Other settings:** `JWT_SECRET`, and `CRON_SECRET` for the nightly reset.
+- **Demo mode:** `DEMO_MODE=true` logs a visitor without a session in as the demo member (`POST /api/auth/demo`), so the demo opens on the dashboard instead of a login form. Logging out turns that off until the tab is closed, which is how you get to the other accounts. Without the flag the endpoint doesn't exist.
 - **Nightly reset:** the demo hands out an admin login, so Vercel Cron calls `/api/cron/reset-demo` every night and the seed data comes back.
 
 ## Trade-offs and what I'd do next

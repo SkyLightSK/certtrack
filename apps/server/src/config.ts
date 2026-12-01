@@ -10,6 +10,8 @@ const envSchema = z.object({
   UPLOAD_DIR: z.string().default('./uploads'),
   /** Set on the public demo: Vercel Cron sends it when it calls the nightly reset. */
   CRON_SECRET: z.string().min(16).optional(),
+  /** Public demo: a visitor without a session is logged in as the demo member. */
+  DEMO_MODE: z.stringbool().default(false),
   /** Built client to serve in production, so the app and the API share one origin. */
   CLIENT_DIST: z.string().optional(),
 });

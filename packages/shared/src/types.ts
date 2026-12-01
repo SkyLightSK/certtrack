@@ -12,6 +12,8 @@ export interface User {
 /** GET /api/auth/session: user is null when nobody is logged in. */
 export interface Session {
   user: User | null;
+  /** The public demo, where the app logs visitors in instead of showing a login form. */
+  demo: boolean;
 }
 
 export interface EvidenceFile {

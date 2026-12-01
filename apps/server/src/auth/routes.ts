@@ -1,8 +1,9 @@
-import { Router, type CookieOptions } from 'express';
+import { Router, type CookieOptions, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { LoginSchema, type Session, type User } from '@certtrack/shared';
 import type { AppDeps } from '../app.js';
-import { unauthorized } from '../http/errors.js';
+import { DEMO_MEMBER_EMAIL } from '../demo/seed.js';
+import { notFound, unauthorized } from '../http/errors.js';
 import { sessionUser } from './middleware.js';
 import { hashPassword, verifyPassword } from './passwords.js';
 import { SESSION_COOKIE, SESSION_TTL_SECONDS } from './tokens.js';
@@ -29,6 +30,12 @@ export function authRouter({ prisma, tokens, config }: AppDeps) {
     message: { error: 'Too many login attempts, try again in a few minutes' },
   });
 
+  async function startSession(res: Response, user: User): Promise<User> {
+    const token = await tokens.sign({ userId: user.id, role: user.role });
+    res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_TTL_SECONDS * 1000 });
+    return { id: user.id, name: user.name, email: user.email, role: user.role };
+  }
+
   router.post('/auth/login', loginLimiter, async (req, res) => {
     const { email, password } = LoginSchema.parse(req.body);
     const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
@@ -36,12 +43,17 @@ export function authRouter({ prisma, tokens, config }: AppDeps) {
     const valid = await verifyPassword(password, user?.passwordHash ?? (await dummyHash));
     if (!user || !valid) throw unauthorized('Wrong email or password');
 
-    const token = await tokens.sign({ userId: user.id, role: user.role });
-    res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_TTL_SECONDS * 1000 });
-
-    const body: User = { id: user.id, name: user.name, email: user.email, role: user.role };
-    res.json(body);
+    res.json(await startSession(res, user));
   });
+
+  // Lets anyone in without a password, so it only exists on the public demo.
+  if (config.DEMO_MODE) {
+    router.post('/auth/demo', async (_req, res) => {
+      const user = await prisma.user.findUnique({ where: { email: DEMO_MEMBER_EMAIL } });
+      if (!user) throw notFound('The demo data is missing, run the seed');
+      res.json(await startSession(res, user));
+    });
+  }
 
   router.post('/auth/logout', (_req, res) => {
     res.clearCookie(SESSION_COOKIE, cookieOptions);
@@ -50,7 +62,10 @@ export function authRouter({ prisma, tokens, config }: AppDeps) {
 
   // Answers 200 either way: "not logged in" is a normal state for the app, not an error.
   router.get('/auth/session', async (req, res) => {
-    const session: Session = { user: await sessionUser(req, prisma, tokens) };
+    const session: Session = {
+      user: await sessionUser(req, prisma, tokens),
+      demo: config.DEMO_MODE,
+    };
     res.json(session);
   });
 

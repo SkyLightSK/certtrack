@@ -35,12 +35,19 @@ export const keys = {
 
 // ---- session ----
 
+// The public demo opens straight into the app: a visitor without a session is logged in
+// as the demo member. Logging out turns that off until the tab is closed, so the login
+// page and the other demo accounts can still be reached.
+const LOGGED_OUT = 'certtrack.logged-out';
+
+async function loadSessionUser(): Promise<User | null> {
+  const { user, demo } = await api<Session>('/auth/session');
+  if (user || !demo || sessionStorage.getItem(LOGGED_OUT)) return user;
+  return api<User>('/auth/demo', { method: 'POST' });
+}
+
 export function useMe() {
-  return useQuery({
-    queryKey: keys.me,
-    queryFn: async () => (await api<Session>('/auth/session')).user,
-    staleTime: Infinity,
-  });
+  return useQuery({ queryKey: keys.me, queryFn: loadSessionUser, staleTime: Infinity });
 }
 
 export function useLogin() {
@@ -48,7 +55,10 @@ export function useLogin() {
   return useMutation({
     mutationFn: (input: LoginInput) =>
       api<User>('/auth/login', { method: 'POST', body: json(input) }),
-    onSuccess: (user) => queryClient.setQueryData(keys.me, user),
+    onSuccess: (user) => {
+      sessionStorage.removeItem(LOGGED_OUT);
+      queryClient.setQueryData(keys.me, user);
+    },
   });
 }
 
@@ -57,6 +67,7 @@ export function useLogout() {
   return useMutation({
     mutationFn: () => api<void>('/auth/logout', { method: 'POST' }),
     onSuccess: () => {
+      sessionStorage.setItem(LOGGED_OUT, 'yes');
       // Drop everything cached for the previous user.
       queryClient.clear();
       queryClient.setQueryData(keys.me, null);

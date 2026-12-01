@@ -22,6 +22,8 @@ services:
       DATABASE_URL: postgresql://certtrack:certtrack@db:5432/certtrack
       # Fine for running it locally; set a real secret anywhere else.
       JWT_SECRET: local-docker-secret-change-me-0123456789
+      # Opens straight into the app as the demo member; log out to use another account.
+      DEMO_MODE: 'true'
     ports:
       - '${APP_PORT:-4300}:4300'
     volumes:

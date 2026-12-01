@@ -33,11 +33,13 @@ const STANDARD = [
 ] as const;
 
 export const DEMO_PASSWORD = 'certtrack-demo';
+/** Who a visitor to the public demo is logged in as. */
+export const DEMO_MEMBER_EMAIL = 'member@certtrack.dev';
 
 const USERS: { key: string; name: string; email: string; role: Role }[] = [
   { key: 'anna', name: 'Anna Koval', email: 'admin@certtrack.dev', role: 'ADMIN' },
   { key: 'maks', name: 'Maks Petrenko', email: 'reviewer@certtrack.dev', role: 'REVIEWER' },
-  { key: 'olena', name: 'Olena Shevchuk', email: 'member@certtrack.dev', role: 'MEMBER' },
+  { key: 'olena', name: 'Olena Shevchuk', email: DEMO_MEMBER_EMAIL, role: 'MEMBER' },
   { key: 'dmytro', name: 'Dmytro Bondar', email: 'dmytro@certtrack.dev', role: 'MEMBER' },
 ];
 

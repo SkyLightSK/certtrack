@@ -21,7 +21,9 @@ function renderLogin(path = '/login') {
 
 describe('LoginPage', () => {
   it('checks the fields before calling the API', async () => {
-    server.use(http.get('*/api/auth/session', () => HttpResponse.json({ user: null })));
+    server.use(
+      http.get('*/api/auth/session', () => HttpResponse.json({ user: null, demo: false })),
+    );
     renderLogin();
 
     await userEvent.type(await screen.findByLabelText('Email'), 'not-an-email');
@@ -33,7 +35,7 @@ describe('LoginPage', () => {
 
   it('shows the error from the API', async () => {
     server.use(
-      http.get('*/api/auth/session', () => HttpResponse.json({ user: null })),
+      http.get('*/api/auth/session', () => HttpResponse.json({ user: null, demo: false })),
       http.post('*/api/auth/login', () =>
         HttpResponse.json({ error: 'Wrong email or password' }, { status: 401 }),
       ),
@@ -49,7 +51,7 @@ describe('LoginPage', () => {
 
   it('goes back to the page that asked for a login', async () => {
     server.use(
-      http.get('*/api/auth/session', () => HttpResponse.json({ user: null })),
+      http.get('*/api/auth/session', () => HttpResponse.json({ user: null, demo: false })),
       http.post('*/api/auth/login', () => HttpResponse.json(user)),
     );
     const { router } = renderLogin('/login?next=%2Frequirements%2Fabc');
@@ -62,7 +64,7 @@ describe('LoginPage', () => {
   });
 
   it('ignores a "next" that points to another site', async () => {
-    server.use(http.get('*/api/auth/session', () => HttpResponse.json({ user })));
+    server.use(http.get('*/api/auth/session', () => HttpResponse.json({ user, demo: false })));
     renderLogin('/login?next=//evil.example.com');
 
     expect(await screen.findByText('Dashboard')).toBeInTheDocument();
