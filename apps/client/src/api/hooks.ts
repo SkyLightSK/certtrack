@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useNavigate } from 'react-router';
 import type {
   ActivityEvent,
   CreateUserInput,
@@ -64,15 +65,17 @@ export function useLogin() {
 
 export function useLogout() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   return useMutation({
     mutationFn: () => api<void>('/auth/logout', { method: 'POST' }),
     onSuccess: () => {
       sessionStorage.setItem(LOGGED_OUT, 'yes');
-      // Null the user in place instead of clearing the cache: RequireAuth only notices
-      // while its query still exists, and it has to take the app's pages off screen
-      // before they render, or refetch, without a user.
       queryClient.setQueryData(keys.me, null);
-      // Then drop everything else cached for the previous user.
+      // The app's pages can't render without a user, so switch to the login page right
+      // now. A normal navigation runs as a transition, which leaves them on screen for
+      // any render that happens before it finishes.
+      void navigate('/login', { flushSync: true });
+      // Drop everything else cached for the previous user.
       queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== keys.me[0] });
     },
   });

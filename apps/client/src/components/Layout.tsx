@@ -1,4 +1,4 @@
-import { NavLink, Outlet, useNavigate } from 'react-router';
+import { NavLink, Outlet } from 'react-router';
 import { useLogout } from '../api/hooks';
 import { useCurrentUser } from '../features/auth/guards';
 import { ROLE_LABEL } from '../lib/status';
@@ -11,7 +11,6 @@ const linkClass = ({ isActive }: { isActive: boolean }) =>
 export function Layout() {
   const user = useCurrentUser();
   const logout = useLogout();
-  const navigate = useNavigate();
   const canReview = user.role === 'REVIEWER' || user.role === 'ADMIN';
 
   return (
@@ -48,7 +47,7 @@ export function Layout() {
               type="button"
               className="rounded-md px-3 py-1.5 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
               disabled={logout.isPending}
-              onClick={() => logout.mutate(undefined, { onSuccess: () => navigate('/login') })}
+              onClick={() => logout.mutate()}
             >
               Log out
             </button>
